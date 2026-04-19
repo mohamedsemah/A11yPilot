@@ -1,0 +1,489 @@
+\documentclass[sigconf,review,anonymous]{acmart}
+
+\settopmatter{printfolios=true}
+\renewcommand{\shortauthors}{Anonymous}
+
+\copyrightyear{2026}
+\acmYear{2026}
+\acmConference[UIST '26]{The 39th Annual ACM Symposium on User Interface Software and Technology}{October 2026}{}
+\acmBooktitle{UIST '26: The 39th Annual ACM Symposium on User Interface Software and Technology}
+\acmDOI{}
+\acmISBN{}
+
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{tabularx}
+\newcommand{\placeholder}[1]{\textbf{[PLACEHOLDER: #1]}}
+
+\begin{document}
+
+\title{A11yPilot: Mixed-Initiative Web Personalization for Easier and More Accessible Browsing}
+
+\begin{abstract}
+Web accessibility needs are highly individual, situational, and dynamic. Yet, many currently available tools still force people to choose between rigid browser-level settings, opaque overlays, or one-shot automated fixes. We present \texttt{A11yPilot}, a mixed-initiative browser extension for accessibility personalization on arbitrary webpages. \texttt{A11yPilot} combines profile-based starting points, deterministic direct controls, and a bounded multi-agent pipeline that can translate natural-language requests into typed, reversible action proposals. Unlike open-ended browser agents, our system requires preview before commit, validates proposals against page structure and safety rules, and stores state as explicit semantic patches that support undo, redo, reset, presets, and domain-level continuity. We describe the design goals, principles, system architecture, and implementation of the tool, position it relative to recent accessibility and human-AI interaction research, and report both technical validation and an initial within-subject user evaluation with 15 students across three self-identified accessibility-need groups aligned with dyslexia, ADHD, and cognitive overload profiles. Preliminary results suggest that \texttt{A11yPilot} can reduce the effort required to configure accessibility settings while helping users reach more usable page presentations across diverse websites. The result is a research platform for studying trustworthy mixed-initiative accessibility support while remaining useful as an immediately deployable interactive accessibility adaptation for more personalized web access.
+\end{abstract}
+
+\keywords{web personalization, mixed-initiative interaction, human-AI collaboration, web adaptation, accessibility, browser extension}
+
+\maketitle
+
+\section{Introduction}
+Making arbitrary webpages easier to use is a persistent interaction problem. A page may technically load and render correctly, yet still be difficult to read, focus on, or navigate because of dense layout, weak visual hierarchy, distracting side content, aggressive motion, poor pacing of information, or a mismatch between the page's presentation and the user's immediate needs. These problems are especially visible in accessibility contexts, but they also reflect a broader challenge of web personalization: the same person may want different page presentations depending on task, fatigue, environment, and content type.
+
+Recent accessibility research has emphasized that ``accessible'' is not a single stable property, but a situated relationship among people, tasks, tools, and contexts \citep{mack2025modeling,lewis2025deceptive,dotch2024noise}. In practice, however, people are often asked to choose among a small set of mismatched options: fixed browser settings, automated auditing or repair tools, site-embedded overlays, or generic reader modes \citep{makati2024overlays,chiou2023bagel,kumar2024pdfcrisis}. These approaches can help, but they rarely support the kind of interactive, per-page refinement that real browsing demands.
+
+At the same time, new human-AI interfaces suggest an alternative interaction style in which users iteratively steer assistance instead of accepting a monolithic output \citep{kim2023cells,kazemitabaar2024steering,lupetti2024magic}. This is promising for web personalization because users often know the experience they want, for example ``reduce distractions and help me focus on the article,'' but may not know which CSS, DOM, or content operations would best express that need. However, directly importing open-ended AI agents into arbitrary webpages raises obvious risks: unsafe selectors, destructive hiding of essential content, poor recovery after mistakes, weak inspectability, and fragile trust \citep{swaroop2024accuracy,kahr2024trust,goloujeh2024promptjourney}.
+
+We address this design space with \texttt{A11yPilot}, a Chrome Manifest V3 extension for mixed-initiative web personalization on arbitrary websites. The system starts from need-specific profiles, exposes explicit direct controls, and optionally accepts natural-language requests that are routed through a bounded multi-agent pipeline. The AI pathway does not emit arbitrary code. Instead, it produces schema-validated \texttt{ActionProposal} objects that are checked against structured page analysis, narrowed or rejected when risky, previewed before application, and committed through a reversible patch model. The result is a system that supports both low-latency manual adaptation and carefully constrained assistant-mediated refinement, with accessibility-related browsing needs as the primary design domain.
+
+This paper makes four contributions. First, we present a design and implementation pattern for mixed-initiative web personalization that combines deterministic controls with typed, previewable AI proposals. Second, we show how a lightweight multi-agent structure can be used as a conservative planning pipeline rather than an autonomous browser operator. Third, we contribute an implementation-grounded validation framework for system papers in this area, centered on safety, reversibility, and artifact integrity rather than overstated autonomy claims. Fourth, we provide a full submission-style user-study draft grounded in an initial 15-participant within-subject evaluation and structured so that final statistical reporting can be inserted cleanly during revision.
+
+\section{Problem Context and Research Questions}
+
+\subsection{Why Web Personalization on Arbitrary Websites Is Hard}
+Supporting easier and more accessible browsing on arbitrary websites is difficult for at least four reasons. First, the surface to be adapted is unstable. Contemporary websites are assembled from client-side frameworks, analytics scripts, personalized content blocks, shadow DOM components, sticky chrome, and dynamically injected banners. Even simple pages may change structure after load, while single-page applications can replace or re-parent large parts of the DOM without a full navigation event. A personalization system that treats the current DOM as stable ground can therefore fail silently or leave the page in an inconsistent state.
+
+Second, accessibility needs are heterogeneous not only across users but within the same user's workflow. A person may want larger type and calmer motion on one page, aggressive clutter reduction on another, and summary-first orientation on a dense information page. Research on accessibility, sensory regulation, and deceptive design highlights that the meaning of a ``better'' interface depends on task, environment, and the interaction between content structure and assistive tooling \citep{dotch2024noise,lewis2025deceptive,mack2025modeling}. A useful system must therefore let people move fluidly between reusable baselines and local adjustments.
+
+Third, the most obvious route to flexibility, namely open-ended AI control over the browser, introduces unacceptable risk. If a model can emit arbitrary code or broad selectors, it can hide essential content, mutate critical flows such as login or checkout, or create changes that are difficult to inspect and reverse. Prior work on AI steering and trust suggests that useful assistance depends not only on capability, but on decomposition, legibility, and the ability to verify intermediate outputs \citep{kim2023cells,kazemitabaar2024steering,swaroop2024accuracy,kahr2024trust}.
+
+Fourth, much of the existing ecosystem separates compliance tooling from end-user adaptation. Automated accessibility analysis is valuable, but it is often optimized for developers diagnosing defects rather than people trying to make a page workable in the moment. Conversely, runtime overlays often optimize for immediate intervention but can obscure what they changed and whether those changes are semantically appropriate \citep{makati2024overlays}. This leaves a gap for systems that support situated personalization while preserving inspectability and control.
+
+\subsection{Research Questions}
+These challenges led us to structure the project around four research questions:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{RQ1:} How can end users express page-level personalization intent on arbitrary websites without needing to understand CSS selectors, DOM structure, or browser extension internals?
+  \item \textbf{RQ2:} How can a system incorporate natural-language assistance without granting an AI model unrestricted authority over page mutation?
+  \item \textbf{RQ3:} What state model best supports safe experimentation, including preview, rollback, preset reuse, and domain-level continuity?
+  \item \textbf{RQ4:} How can a prototype simultaneously function as a useful browsing tool and a research instrument for studying mixed-initiative web-personalization workflows?
+\end{enumerate}
+
+These questions informed not only the interaction model but also the system architecture. In particular, they pushed us toward typed action proposals instead of free-form generation, semantic patches instead of implicit DOM diffs, and structured event logging instead of purely local interaction state.
+
+\subsection{Target Use Cases}
+The prototype is designed for recurring personalization scenarios that arise across many public websites. One class of use cases concerns reading-intensive pages such as long-form articles, documentation, and knowledge-base content, where users may want typography refinement, reading guides, calmer contrast, or summary-first orientation. A second class concerns attention management on dense portals and search results, where distraction reduction, focus cues, and progressive disclosure become more important. A third class concerns media-heavy or visually intense interfaces, where reducing motion, suppressing autoplay, and calming peripheral chrome can reduce overload. A fourth class concerns forms and transactional flows, where visual readability support is helpful but destructive hiding must be tightly constrained.
+
+These use cases explain why \texttt{A11yPilot} includes both preset-like profiles and per-page refinement. A user should be able to start with a stable profile such as dyslexia or sensory sensitivity, then decide whether the current page needs extra focus, calmer visuals, stronger readability support, or a concise orientation aid in order to become easier to use.
+
+\section{Related Work}
+
+\subsection{Accessibility Personalization and Adaptive Support}
+Recent accessibility research has repeatedly shown that people benefit from support that is personalized, composable, and sensitive to everyday workflow rather than restricted to a single interface layer. Work on AI-assisted writing for adults with dyslexia illustrates how tailored support can improve usability when it remains interpretable and task-centered \citep{goodman2022lampost}. Research on tutorial authoring, do-it-yourself assistive technology, and specialized conversational or sensory support similarly shows that accessibility tools succeed when they preserve user agency and accommodate diverse adaptation practices \citep{saha2023tutoria11y,herskovitz2023diyat,jung2024nonverbalvr,dotch2024noise}. At a broader conceptual level, recent scholarship argues that accessibility should be modeled as contextually negotiated rather than reduced to a universal compliance condition \citep{mack2025modeling}. \texttt{A11yPilot} builds on this line of work by treating easier, more usable browsing as an interactive personalization problem in which accessibility is a central, but not isolated, use case.
+
+\subsection{Automated Accessibility Analysis and Remediation}
+Another relevant body of work focuses on detecting and repairing accessibility barriers using automation. Systems such as Latte and BAGEL show how structured analysis can identify mobile and web accessibility problems at scale, especially for keyboard and assistive-service workflows \citep{salehnamadi2021latte,chiou2023bagel}. Screen Recognition demonstrates that accessibility metadata can be inferred from pixels when application metadata is incomplete \citep{zhang2021screenrecognition}. Recent work on scholarly PDFs documents how inaccessible pipelines continue to create severe downstream barriers and motivates more robust testing and repair infrastructure \citep{kumar2024pdfcrisis,kumar2025pdfbenchmark}. At the same time, studies of commercial-style accessibility overlays warn that automated intervention can become opaque, brittle, or even counterproductive for blind and low-vision users when control and transparency are weak \citep{makati2024overlays}. \texttt{A11yPilot} differs from this line by shifting from compliance-oriented detection alone to user-directed runtime personalization, while still borrowing the idea that structural analysis should precede intervention.
+
+\subsection{Human-AI Steering, Verification, and Trust}
+Human-AI interaction research increasingly argues that people need mechanisms for steering, decomposing, comparing, and verifying AI output rather than simply accepting generated results \citep{kim2023cells,kazemitabaar2024steering,overney2024sensemate}. Additional work highlights the importance of exposing uncertainty, avoiding unwarranted ``magic,'' and designing around trust recovery rather than assuming trust once accuracy is high \citep{lupetti2024magic,swaroop2024accuracy,kahr2024trust}. Studies of prompt journeys further suggest that users often refine intent through iterative articulation, which makes previewable intermediate states especially valuable \citep{goloujeh2024promptjourney}. These findings directly informed our decision to make AI assistance optional, structured, preview-first, and always subordinate to explicit user review.
+
+\subsection{Positioning \texttt{A11yPilot} Among Currently Available Tools}
+Existing tools for making webpages easier to use typically emphasize one of four strategies. Browser and reader-mode tools provide low-risk typography and layout changes but offer limited page-specific adaptation. Automated checkers and repair systems can detect or remediate accessibility defects, yet they are often optimized for developers and compliance workflows rather than on-the-fly end-user personalization \citep{salehnamadi2021latte,chiou2023bagel,kumar2025pdfbenchmark}. Accessibility overlays promise broad remediation with minimal effort, but recent work documents substantial trust, transparency, and effectiveness concerns \citep{makati2024overlays}. Finally, emerging LLM-based assistants offer flexible natural-language control, though recent HCI work shows that useful human-AI collaboration depends on decomposition, verification, and inspectable representations rather than black-box action \citep{kim2023cells,kazemitabaar2024steering,lupetti2024magic}. We position \texttt{A11yPilot} between rigid reader modes and unconstrained AI agents: it offers immediate manual personalization, structured assistant mediation, explicit safety boundaries, and reversible state transitions over arbitrary webpages. Table~\ref{tab:commercial-comparison} further places the system alongside several currently available browser-side and site-embedded tools that address adjacent needs.
+
+\begin{table*}[t]
+  \caption{Positioning \texttt{A11yPilot} relative to adjacent commercially available tools and extensions.}
+  \label{tab:commercial-comparison}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}p{0.12\textwidth}p{0.20\textwidth}p{0.16\textwidth}p{0.18\textwidth}X@{}}
+    \toprule
+    \textbf{Tool} & \textbf{What It Is} & \textbf{Main Strengths} & \textbf{Main Limitations} & \textbf{Relative to \texttt{A11yPilot}} \\
+    \midrule
+    Incluser & A user-owned browser extension aimed at making ``every website'' more accessible through profiles and direct controls such as contrast, dyslexia support, reading guides, and animation reduction \citep{incluser2026}. & Closest to \texttt{A11yPilot} in deployment model; supports cross-site personalization through both profile-based and manual adjustment. & Public materials foreground configurable settings and profiles, but do not emphasize conversational assistance, preview-before-commit review, or patch-based reversibility. & Likely the closest commercial analogue. \texttt{A11yPilot} extends this model with bounded AI suggestions that are reviewable, safety-checked, and explicitly reversible. \\
+    Helperbird & A broad browser-based accessibility and productivity suite with features such as immersive reading, text-to-speech, overlays, OCR, dyslexia support, and summarization \citep{helperbird2026}. & Mature and comprehensive; especially strong for everyday reading, writing, and assistive productivity workflows. & Operates more as a feature-rich toolbox than as a unified mixed-initiative personalization workflow; public materials do not foreground proposal review or patch-based reversibility. & Exceeds \texttt{A11yPilot} in feature breadth and product maturity, whereas \texttt{A11yPilot} is more distinctive as a research system centered on bounded AI proposals, validation, and preview-first interaction. \\
+    Webquity Digital Glasses & A browser extension for customizing websites to better fit neurodiverse and accessibility-related needs \citep{webquity2026}. & Strong personalization framing; explicit neurodiversity focus; works across websites rather than within a single platform. & Public technical detail is relatively limited, and available materials do not describe an explicit AI review pipeline, runtime validation layer, or reversible history model. & Close in spirit, especially in rejecting one-size-fits-all accessibility. \texttt{A11yPilot} goes further by turning AI into a constrained proposal step within a user-steered workflow. \\
+    Scaffoly & A Chrome extension focused on dyslexia and learning differences, offering reader mode, read aloud, custom fonts, word highlighting, and AI-assisted reading-level adjustment \citep{scaffoly2026}. & Clear and understandable reading-support focus; practical across websites; introduces lightweight AI assistance in an approachable way. & More narrowly scoped around reading support and simplification than around broader page-level personalization across multiple accessibility profiles. & A useful comparison point for AI-assisted reading support, but \texttt{A11yPilot} is broader in both target users and the range of page adaptations it supports. \\
+    UserWay Pro Widget & A site-embedded accessibility widget that offers visitors profile-based presets such as ADHD, Dyslexia, Visually Impaired, and Cognitive \& Learning, together with manual interface adjustments \citep{userwaywidget2026}. & Strong preset model; easy for visitors to activate; provides a familiar set of accessibility controls. & Requires deployment by the website owner rather than by the user; it does not foreground conversational, preview-based, or reversible adaptation. & Useful as a comparator for profile-based adaptation, but it addresses a different deployment model. \texttt{A11yPilot} is browser-side, user-controlled, and designed for arbitrary third-party webpages; broader concerns about overlay-mediated accessibility experiences have been documented in peer-reviewed work \citep{makati2024overlays}. \\
+    accessiBe accessWidget & A site-embedded accessibility widget that combines automated remediation and compliance tooling with visitor-facing accessibility profiles and adjustments \citep{accessibewidget2026}. & Blends automation with end-user controls; has broad commercial reach; supports multiple profile types and adjustments. & Primarily oriented toward site-owner remediation and compliance rather than personal, cross-site personalization; public framing emphasizes remediation more than mixed-initiative interaction. & Relevant because it combines automation and user-facing controls, but \texttt{A11yPilot} focuses on user-steerable, preview-first adaptation on arbitrary webpages rather than site-level remediation; peer-reviewed analyses of overlay-style tooling provide important critical context \citep{makati2024overlays}. \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+The characterizations in Table~\ref{tab:commercial-comparison} use a hybrid citation strategy. Official public product pages are used for factual descriptions of deployment model and advertised features \citep{incluser2026,helperbird2026,webquity2026,scaffoly2026,userwaywidget2026,accessibewidget2026}. Peer-reviewed literature is used to frame broader interpretive claims about category-level limitations and the design space in which \texttt{A11yPilot} sits, especially research on overlay limitations \citep{makati2024overlays}, personalized and situated accessibility needs \citep{mack2025modeling}, AI-assisted reading or dyslexia support \citep{goodman2022lampost}, and steerable or reviewable human-AI interaction \citep{kim2023cells,kazemitabaar2024steering,lupetti2024magic}.
+
+\section{Design Goals}
+The design of \texttt{A11yPilot} was guided by four goals that emerged from the challenge of making arbitrary webpages easier to use without sacrificing user agency, inspectability, or safety.
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Immediate usefulness without prompting.} Users should be able to obtain meaningful benefit from profiles and direct controls even when the assistant is disabled or unavailable.
+  \item \textbf{Bounded AI assistance.} Natural-language requests should refine adaptation, not replace oversight. The system should therefore constrain the assistant to typed proposals, explicit validation, and preview before commit.
+  \item \textbf{Reversibility and continuity.} Adaptation must support undo, redo, reset, preset reuse, and domain-level continuity so that experimentation remains low risk.
+  \item \textbf{Research observability.} Every important transition should be inspectable and loggable to support later study of mixed-initiative web-personalization workflows.
+\end{enumerate}
+
+\section{Design Principles}
+\textbf{Canonical state should live outside the DOM.} Live webpages are unstable, especially on dynamic and single-page applications. We therefore maintain a per-tab canonical session state in the background worker and treat DOM mutation as a rendering target rather than the source of truth.
+
+\textbf{Structural analysis should precede adaptation.} To avoid purely cosmetic or semantically misaligned changes, assistant proposals are grounded in a page analysis that identifies primary content, distractions, regions, contrast risk, motion, and complexity. This choice is consistent with prior evidence that usable browsing support often depends on semantic understanding rather than visual restyling alone \citep{zhang2021screenrecognition,potluri2021visualsemantic}.
+
+\textbf{The user remains the final arbiter.} AI suggestions are always optional, previewable, and rejectable. Manual controls are always available and can override, refine, or replace any assistant output.
+
+\textbf{Safety is enforced in layers.} Guardrails appear in prompt design, schema validation, semantic validation, runtime selector filtering, and reversible commit logic rather than as a single checkpoint.
+
+\textbf{Instrumentation is part of the system design.} Because the project is both a usable prototype and a research platform, user-visible actions and internal events are logged in structured form to support later analysis.
+
+\section{Tool Description}
+
+\subsection{Approach Overview}
+\texttt{A11yPilot} provides three entry points into web personalization. First, a user can start from a need-specific profile such as dyslexia, ADHD, impaired vision, sensory sensitivity, or cognitive overload. Each profile supplies baseline tokens and a starter set of actions. Second, the user can directly tune deterministic controls including typography, spacing, contrast, motion, reading-guide behavior, focus, and target sizing. Third, the user can describe a desired change in natural language. If the cloud assistant route is enabled, the system interprets the request into a structured proposal, presents the proposal as a live preview, and waits for explicit user confirmation before the preview becomes committed state.
+
+This mixed-initiative loop is intentionally asymmetric: manual control is always first-class, while AI is used only when it can produce a safe and inspectable refinement. The system therefore behaves less like an autonomous browsing agent and more like a conservative planner embedded in a reversible interface for making pages easier to use.
+
+\subsection{System Design}
+Table~\ref{tab:architecture} summarizes the major components. The side panel hosts the interaction surface. The background service worker owns canonical state, provider status, message routing, history management, and synchronization. The content runtime performs page analysis and deterministic DOM adaptation. The assistant itself spans a user-facing interaction channel and a background orchestration layer that invokes the typed planning pipeline. The instrumentation layer records both research events and runtime diagnostics.
+
+\begin{table}[t]
+  \caption{Major architectural components in \texttt{A11yPilot}.}
+  \label{tab:architecture}
+  \begin{tabularx}{\columnwidth}{@{}lX@{}}
+    \toprule
+    \textbf{Component} & \textbf{Responsibility} \\
+    \midrule
+    Side panel UI & Profile selection, direct controls, assistant prompts, preview/apply/reject, rules, presets, and log export. \\
+    Background state manager & Canonical per-tab session state, semantic patch history, undo/redo/reset, provider status, and site-rule hydration. \\
+    AI assistant orchestrator & Provider routing, request packaging, supervisor invocation, proposal preview preparation, and assistant availability or failure handling. \\
+    Content analysis & Extraction of page regions, primary content selectors, distraction selectors, readability signals, motion risk, and complexity. \\
+    Adaptation engine & Deterministic application of tokens and action proposals through extension-owned DOM layers and restoration logic. \\
+    Multi-agent pipeline & Profile interpretation, page summarization, transformation proposal generation, and safety validation. \\
+    Instrumentation & Structured event logging for sessions, proposals, previews, manual tweaks after AI, and runtime errors. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The central architectural decision is to represent adaptation as an explicit sequence of semantic patches. Each committed patch stores provenance, before-and-after tokens, before-and-after actions, and execution metadata. This enables reliable undo, redo, reset, and post hoc inspection. Because the same patch structure also underlies profile application, preset reuse, rule auto-apply, and assistant proposal commits, the system offers a uniform control surface across manual and AI-driven operations.
+
+\subsection{Interaction Workflow}
+A typical session begins when a tab is hydrated into a canonical \texttt{ExtensionTabState}. The user may then apply a profile, which commits baseline tokens and actions as a patch. Direct adjustments in the side panel update tokens deterministically and may increment session instrumentation such as ``manual tweak after AI'' when they follow a proposal. If the user invokes the assistant, the request is combined with the selected profile, current tokens, conversation history, and structured page map. The resulting proposal is rendered as preview state. The user can accept the preview, reject it, continue refining the request, or ignore AI altogether.
+
+The workflow extends beyond a single page visit. Users can save presets for reuse across sites, store domain-scoped rules for automatic reapplication, and revisit the same domain with continuity of personalization. On dynamic pages, the content runtime observes route and DOM changes, re-analyzes the page when needed, and replays the active adaptation so that personalization survives page churn.
+
+\subsection{Accessibility Token and Action Model}
+The system's adaptation logic is grounded in two typed representations: \emph{accessibility tokens} and \emph{action proposals}. Tokens represent relatively global, continuously adjustable preferences such as font scale, line height, contrast mode, motion reduction, focus intensity, clutter reduction, summary density, target size boost, and reading-guide activation. They function as stable control variables shared across the side panel, background state, and content runtime.
+
+Action proposals represent discrete semantic interventions over the current page. The prototype currently supports a conservative vocabulary including typography updates, contrast changes, motion reduction, focus on main content, hiding or collapsing of eligible selectors, peripheral dimming, navigation simplification, reading guides, link visibility, target sizing, calm color themes, heading emphasis, autoplay suppression, form-readability enhancement, content-summary overlays, progressive disclosure, and restoration of selectors. Each action contains a unique identifier, rationale, confidence estimate, reversibility flag, risk level, affected selectors, region identifiers, and strictly typed parameters. This separation between continuous tokens and discrete actions lets the system combine stable baseline personalization with page-specific interventions. It also gives the assistant a narrow interface: rather than altering the DOM directly, the assistant can only propose instances from this allowlisted action language.
+
+Profiles are implemented as parameterized bundles of baseline tokens and starter actions. For example, the dyslexia profile emphasizes typography stability, reading guides, and heading emphasis, while the ADHD and cognitive-overload profiles foreground focus, clutter reduction, progressive disclosure, and navigation simplification. The impaired-vision profile emphasizes contrast, target size, link visibility, and form readability. The sensory-sensitivity profile centers motion reduction, autoplay suppression, calmer color treatment, and peripheral dimming. This profile design makes the system useful even when the assistant is unavailable and ensures that natural-language assistance starts from a meaningful baseline rather than a blank slate.
+
+\subsection{Page Analysis and Selector Discovery}
+Before any AI-mediated proposal is accepted, the content runtime produces a structured \texttt{PageMap}. This representation includes detected regions, heading trails, primary-content selectors, distraction selectors, caution selectors, readability and complexity scores, contrast-risk estimates, motion signals, form complexity, and concise page-level insights. Region discovery scans the composed DOM and eligible open shadow roots for landmarks such as \texttt{main}, \texttt{article}, \texttt{nav}, \texttt{aside}, forms, banners, sticky elements, media, dialogs, and sections. Each detected region is converted into a typed record containing text density, link density, interaction density, visibility, fixed-position status, selector candidates, and confidence.
+
+Selector discovery is intentionally conservative. The analyzer prefers stable IDs, durable data attributes, semantic roles, and limited class-based selectors, and it scopes selectors to nearby landmarks when possible. This matters because arbitrary selectors are a major failure point for browser automation. By producing a compact set of candidate selectors for primary content, distractions, and caution regions, the analyzer gives both the assistant and the validator a structured vocabulary for talking about the page. It also enables deterministic fallbacks: if a proposal omits selectors for actions such as focus or progressive disclosure, the validator can recover by mapping the action to primary content landmarks or known distraction sets.
+
+The analyzer computes coarse page metrics to support adaptation planning. Heading hierarchy contributes to readability scoring, while paragraph density, media density, motion signals, form complexity, fixed-position chrome, and contrast estimates contribute to complexity and risk assessments. These metrics do not attempt to be a formal accessibility audit. Instead, they are pragmatic signals used to contextualize adaptation and help the assistant reason conservatively about the page.
+
+\subsection{Patch, Preview, and Replay Model}
+One of the most important implementation choices in \texttt{A11yPilot} is the use of semantic patches as the canonical record of change. A patch stores provenance, mode, status, label, explanation, actions, effective actions after runtime filtering, skipped actions, previous and next tokens, previous and next actions, previous and next profile, preset and site-rule identifiers, and a replay key. This model treats every meaningful adaptation event, whether it originated from a profile, manual control, preset, site rule, or AI proposal, as an explicit state transition.
+
+Preview is represented separately from committed history. When the assistant returns a proposal, the background state manager stores the proposal in \texttt{previewActions} and marks the session as having received an AI proposal. The content runtime then renders those preview actions alongside committed state while visually marking the page as being in preview mode. If the user rejects the preview, the preview actions are simply cleared. If the user accepts the preview, the state manager promotes the preview into a committed patch labeled ``Applied previewed proposal.'' This design avoids a common problem in AI interfaces where ``preview'' is little more than a partially committed state that is difficult to unwind.
+
+The same patch model enables undo, redo, and reset. Undo marks the current patch as undone and restores the preceding patch's tokens, actions, profile state, and associated identifiers. Redo reactivates the next patch in history. Reset discards the active adaptation state and returns the tab to default tokens with empty actions and history. Because the system stores semantic state rather than only mutated DOM snapshots, rollback remains coherent even when the page structure changes between interactions.
+
+\subsection{Multi-Agentic Structure}
+The system uses a bounded multi-agent structure implemented as a fixed pipeline rather than a society of autonomous agents. The \emph{profile agent} loads the baseline intent, priorities, and hints associated with the selected accessibility profile. The \emph{page analysis agent} compresses the live \texttt{PageMap} into a structured account of primary content, distractions, caution regions, and overall complexity. The \emph{transformation agent} is the only stage that may call a language model provider; it receives only structured context and must return a schema-valid list of reversible action proposals. The \emph{validation agent} then checks the proposal against policy rules, rejecting global selectors, auth or payment targets, malformed selectors, excessive destructive scope, and conflicts with protected primary content. Finally, the \emph{supervisor} assembles the plan, confidence, request summary, comparison summary, and safety notes used by the UI.
+
+This arrangement matters because it narrows what ``agentic'' means in the system. \texttt{A11yPilot} does not grant an AI model direct browser control. Instead, it uses multiple specialized stages to transform user intent into a small, typed action language under explicit safety and review constraints.
+
+\subsection{Runtime Enforcement and DOM Ownership}
+The content adaptation engine applies both token-driven and proposal-driven changes using extension-owned DOM layers and tracked mutations. It maintains node snapshots for style and attribute changes, selector diagnostics, typography baselines, and counters for malformed selectors, sensitive blocks, shadow-DOM matches, and match caps. These runtime diagnostics are important for two reasons. First, they enforce an additional safety boundary after proposal validation. Second, they create a detailed operational record of what actually happened on the page, including which selectors matched, which were truncated, and which were suppressed.
+
+Runtime enforcement includes several forms of defensive behavior. Global selectors such as \texttt{*}, \texttt{html}, and \texttt{body} are blocked. Sensitive selectors with hints of login, payment, billing, password, or account management are blocked or narrowed depending on the action type. Selector match counts are capped to avoid broad destructive operations. Token-driven typography changes are applied using a stable set of CSS custom properties, while more localized operations such as dimming or collapsing are attached to owned DOM layers and reversible attribute markers. Summary overlays, reading guides, and status chips are rendered by the extension rather than by modifying page-authored content in place.
+
+This ownership model supports a key design goal: a user should always be able to understand that an adaptation came from the extension, and the extension should always be able to remove or replay its own work. That is harder to guarantee when changes are applied through ad hoc string-based DOM mutation alone.
+
+\subsection{Implementation}
+\texttt{A11yPilot} is implemented as a Chrome Manifest V3 extension using TypeScript, React, Vite, and Zod-based schemas. The side panel is a React application. The background layer manages tab hydration, provider routing, canonical state, and patch history. The content runtime analyzes each page into a \texttt{PageMap}, applies token-driven and proposal-driven actions through an adaptation engine, and restores or reapplies state as the DOM changes.
+
+The direct-control path is fully deterministic. The assistant path is configurable through a provider mode that defaults to \texttt{deterministic} and exposes a \texttt{cloud} route only when build-time environment variables are explicitly supplied. The AI orchestrator packages the current tab state, page map, selected profile, conversation history, and latest user request; it then invokes the supervisor pipeline and reports provider availability or failure state back to the UI. In the current prototype, the cloud route is marked as unsafe for direct deployment and exists to support controlled research experiments rather than production hosting. This implementation choice is deliberate: it keeps the core contribution centered on interaction architecture, typed state, and bounded adaptation rather than on backend service infrastructure.
+
+\subsection{Instrumentation and Export}
+Because the system is also a research platform, instrumentation is not bolted on after the fact. The prototype logs session starts, profile selection and application, customization changes, chat prompts, proposal returns, preview display, preview acceptance or rejection, undo, redo, reset, site-rule saves, preset application, provider-mode changes, manual tweaks after AI, and session satisfaction markers. Runtime logs additionally capture engine-level details such as sync failures, selector suppression, and provider availability.
+
+This instrumentation supports two complementary goals. For users and evaluators, it enables transparent export of what happened in a session. For researchers, it supports analyses of when people choose direct control over assistant-mediated refinement, how often they reject proposals, whether they manually adjust settings after AI suggestions, and how different workflow patterns relate to reported satisfaction and perceived control. In other words, the logging layer operationalizes RQ4 by turning the prototype into an observable study platform for mixed-initiative web personalization rather than a black box.
+
+\section{Validation}
+
+\subsection{Validation Scope}
+Our current validation focuses on what the implemented artifact can substantiate today. We do not claim completed human-subject findings in this paper draft. Instead, we report implementation-grounded validation across four layers: artifact integrity, safety and reversibility mechanisms, scenario-driven end-to-end coverage, and a study design for future comparative evaluation.
+
+\subsection{Contract and Build Validation}
+On March 31, 2026, we ran both \texttt{npm run typecheck} and \texttt{npm run build} in the project workspace and both completed successfully. These checks matter because the system relies on a shared schema contract across the side panel, background worker, content runtime, and AI pipeline. Passing type and build validation increases confidence that the documented interaction flow is not merely conceptual, but instantiated in a compilable prototype.
+
+\subsection{Safety and Reversibility Validation}
+Safety in \texttt{A11yPilot} is validated through a layered mechanism. The transformation stage is restricted to an allowlisted action vocabulary. The validation stage then rejects or revises unsafe proposals, including global selectors, malformed selectors, destructive operations over protected primary content, and interactions with login, billing, or security-related selectors. Runtime application adds a further enforcement boundary because only deterministic adaptation actions are executed in the content script. Finally, every committed change passes through the patch history model, which makes rollback a first-class behavior rather than an afterthought.
+
+This combination lets us validate several concrete claims directly from the implementation: assistant suggestions can be previewed before commitment, risky selectors can be refused without mutating the page, accepted previews can be promoted into committed state, and both manual and AI-driven changes can be undone and redone using the same state machinery.
+
+\subsection{Scenario-Driven Validation}
+The repository includes eight research demo scenarios that exercise the system's intended behavior end-to-end. These scenarios cover preset-first personalization, mixed-initiative refinement, safety refusal and revision, sensory stabilization, site-rule continuity, preset reuse across sites, provider-route comparison, and instrumentation export. Together they validate that the prototype supports the full interaction loop that motivates the design: start from a profile, refine manually or through the assistant, inspect the result, preserve successful configurations, and export structured traces for later analysis.
+
+\subsection{Evaluation Readiness}
+The contract-and-build checks, safety-and-reversibility checks, and scenario-driven validation reported in this section establish that the artifact is stable enough to support controlled user evaluation. In particular, the system already includes the three condition boundaries needed for an experiment: a no-extension baseline, a deterministic profile-and-manual mode, and a mixed-initiative mode with assistant proposals, preview, and commit. It also includes the logging hooks required to capture proposal generation, preview decisions, rollback, and manual tweaks after AI. Together, these technical properties make the current prototype suitable for an initial comparative study rather than only for anecdotal demonstration.
+
+\section{User Evaluation}
+This section presents a full submission-style report structure for an initial user study. It incorporates the concrete study design and the preliminary summary you provided, while marking exact statistics, participant demographics, and coded quotes as placeholders to be replaced once the final analysis is complete.
+
+\subsection{Study Goals and Hypotheses}
+The goal of the evaluation was to examine whether \texttt{A11yPilot} helps people make webpages easier to use with less configuration effort than a minimal browser baseline, and whether the mixed-initiative assistant adds value beyond profile-plus-manual controls alone. We therefore compared three interface conditions in a within-subject study:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Baseline browser controls.} Participants could use ordinary browser capabilities such as scrolling, zoom, and any native page features, but not \texttt{A11yPilot}.
+  \item \textbf{\texttt{A11yPilot} manual/profile condition.} Participants could use profile presets and direct controls, with the assistant disabled.
+  \item \textbf{\texttt{A11yPilot} mixed-initiative condition.} Participants could use profile presets, direct controls, and the assistant workflow with preview-before-apply.
+\end{enumerate}
+
+We framed the following hypotheses:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{H1.} Both \texttt{A11yPilot} conditions reduce time-to-usable-page relative to baseline browser controls.
+  \item \textbf{H2.} The mixed-initiative condition reduces configuration effort relative to the manual/profile condition, as measured by fewer control operations and faster convergence.
+  \item \textbf{H3.} Both \texttt{A11yPilot} conditions yield higher ratings of final page usability, control, and satisfaction than baseline.
+  \item \textbf{H4.} Preview-before-apply and rollback support help the mixed-initiative condition maintain trust and perceived control despite the addition of AI assistance.
+\end{enumerate}
+
+\subsection{Participants and Recruitment}
+We conducted an initial evaluation with 15 students. To reflect the profile-driven nature of the tool, participants were recruited into three self-identified accessibility-need groups aligned with the system's profiles: dyslexia-aligned, ADHD-aligned, and cognitive-overload-aligned, with 5 participants in each group. We intentionally describe these as \emph{self-identified need groups} rather than clinically verified diagnoses. This framing is both more faithful to the current recruitment description and more appropriate for a research prototype aimed at everyday accessibility needs.
+
+Participants were recruited from a university population using \placeholder{insert recruitment channels}. Demographic details, compensation, and ethics review information should be inserted in the final version of the paper as follows: \placeholder{insert age range, gender breakdown if reported, compensation, and ethics or IRB approval details}. Because this was an initial evaluation, we treat comparisons across the three groups as exploratory rather than as the basis for strong clinical or population-level claims.
+
+\subsection{Experimental Design and Conditions}
+The study used a within-subject design over the three interface conditions introduced in the ``Study Goals and Hypotheses'' subsection: baseline browser controls, \texttt{A11yPilot} manual/profile use, and \texttt{A11yPilot} mixed-initiative use. Each participant completed comparable tasks in all three conditions, and condition order was counterbalanced using a Latin-square-style rotation to reduce sequence effects. Profile group was treated as an exploratory between-subject factor. This hybrid design let us ask two questions at once: whether \texttt{A11yPilot} improves page-level personalization relative to baseline tools, and whether the assistant provides additional benefit over deterministic controls alone.
+
+\begin{table}[t]
+  \caption{Study conditions used in the within-subject evaluation.}
+  \label{tab:conditions}
+  \begin{tabularx}{\columnwidth}{@{}lX@{}}
+    \toprule
+    \textbf{Condition} & \textbf{Available interaction resources} \\
+    \midrule
+    Baseline & Native browser interaction only, such as scrolling, zoom, and built-in page features. No \texttt{A11yPilot} controls or assistant. \\
+    Manual/Profile & \texttt{A11yPilot} profile selection and direct deterministic controls. Assistant disabled. \\
+    Mixed-Initiative & \texttt{A11yPilot} profiles, direct controls, and assistant-mediated action proposals with preview, apply, reject, undo, redo, and reset. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+In the manual/profile and mixed-initiative conditions, participants began from the profile aligned with their self-identified group, but they were free to modify the page beyond the starting profile. This decision let the study reflect the actual intended workflow of the tool: a profile provides an initial scaffold, and the participant decides whether further refinement is needed.
+
+\subsection{Tasks and Websites}
+We designed tasks to cover the major use cases of the system rather than a single website genre. Each participant completed tasks spanning three webpage classes:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Reading-intensive page.} A long-form article or documentation page requiring sustained reading and comprehension.
+  \item \textbf{Information-dense page.} A page with multiple columns, navigation elements, recommendations, or distracting side regions requiring focus and information extraction.
+  \item \textbf{Complex task page.} A form-heavy or service-oriented page requiring orientation, careful reading, and selective simplification without hiding critical controls.
+\end{enumerate}
+
+Participants were asked to adapt each page until it was comfortable and usable for the assigned task, then complete the task itself. Representative tasks included reading a target section and answering comprehension questions, locating specific information within a dense page, and preparing a service or form page so that the participant could clearly identify the next required steps. To reduce learning effects, we recommend using matched but non-identical websites across conditions within each task class; the concrete website set should be reported in the final manuscript as \placeholder{insert website list or domain classes}.
+
+\subsection{Procedure}
+Each study session followed six phases. First, participants completed consent and a short intake form about their browsing habits and accessibility needs. Second, the moderator introduced the study and gave a brief walkthrough of the tools available in the relevant conditions. Third, participants completed a short warm-up task so that the first recorded condition would not be confounded by basic interface discovery. Fourth, participants completed the three condition blocks in counterbalanced order. Within each block, they completed the same family of tasks on matched websites. Fifth, after each condition block, participants completed a post-condition questionnaire. Sixth, at the end of the study, participants completed a comparative post-study questionnaire and a brief semi-structured interview.
+
+For the two \texttt{A11yPilot} conditions, participants were asked to indicate when they had reached a satisfactory page state before moving on to the task. The system's existing ``mark satisfactory'' and log-export facilities were used when possible. In the baseline condition, the moderator recorded the corresponding timestamp manually. Total session duration should be reported as \placeholder{insert session duration}.
+
+\subsection{Measures}
+We collected both objective and subjective measures. Objective measures were chosen to reflect the system's goals around configuration effort, usable convergence, and safe experimentation:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Time to usable page.} Time from first page view to the moment the participant indicated the page was comfortable enough to proceed.
+  \item \textbf{Task completion time.} Time from condition start to successful completion of the task.
+  \item \textbf{Configuration operations.} Number of explicit settings changes, profile applications, assistant requests, preview actions, and rollback events.
+  \item \textbf{Preview outcomes.} Number of previews shown, accepted, rejected, or followed by manual refinement.
+  \item \textbf{Recovery behavior.} Undo, redo, reset, and manual-tweak-after-AI counts.
+  \item \textbf{Task accuracy or completion quality.} Comprehension accuracy, information-location success, or correct identification of required next steps, depending on the task.
+\end{enumerate}
+
+Subjective measures were captured after each condition and again at the end of the study. We focused on constructs that map directly to the tool's design goals: perceived effort, perceived control, trust, transparency, confidence in recovery, usability of the final page state, and willingness to use the workflow in everyday browsing.
+
+\begin{table}[t]
+  \caption{Primary dependent measures captured in the study.}
+  \label{tab:measures}
+  \begin{tabularx}{\columnwidth}{@{}lX@{}}
+    \toprule
+    \textbf{Measure family} & \textbf{Operationalization} \\
+    \midrule
+    Objective timing & Time to usable page; total task completion time. \\
+    Objective interaction & Count of direct-control edits, assistant prompts, previews, accepts, rejects, undo, redo, reset, and manual tweaks after AI. \\
+    Task outcome & Accuracy on comprehension or information-finding questions; successful identification of next steps on task pages. \\
+    Post-condition perception & 7-point Likert ratings for effort, control, trust, transparency, final-page usability, recovery confidence, frustration, and willingness to reuse. \\
+    Post-study comparison & Condition ranking, pairwise preference, perceived best fit for the participant's browsing needs, and open-ended reflection. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Instrumentation and Data Collection}
+The extension's instrumentation layer captured the full interaction trace in the manual/profile and mixed-initiative conditions, including profile selection, customization changes, chat prompts, proposal returns, preview display, preview application or rejection, undo, redo, reset, and session satisfaction markers. Additional runtime diagnostics recorded skipped selectors, suppressed actions, and other execution details. These traces were complemented by screen recording or moderator logging \placeholder{insert exact recording modality} so that the baseline condition could be compared on equivalent timing and task measures.
+
+This dual data collection strategy is important methodologically. It lets the system serve as both the experimental interface and a partial measurement apparatus, while preserving comparability with the baseline condition that does not generate extension logs.
+
+\subsection{Analysis Plan}
+Because the study used a within-subject design with a modest sample size, we recommend non-parametric repeated-measures analysis for the primary condition comparisons. Specifically, the final analysis should use Friedman tests for three-condition comparisons and Holm-corrected Wilcoxon signed-rank tests for post hoc pairwise contrasts. Effect sizes should be reported alongside $p$-values as \placeholder{insert effect-size convention used in the final analysis}. Profile-group comparisons should be treated as exploratory due to the small group size ($n=5$ each) and reported primarily through descriptive statistics, effect sizes, and qualitative interpretation rather than strong inferential claims.
+
+\subsection{Preliminary Results Summary}
+Preliminary results suggest that \texttt{A11yPilot} reduced the effort required to configure pages while helping users reach more usable browsing states across diverse websites. This directional finding was observed across the three self-identified profile groups and supports the broader hypothesis that browser-native, interactive web personalization is a practical direction for easier and more accessible browsing. At the same time, the exact descriptive and inferential statistics are not yet frozen, so the results subsections that follow are intentionally structured with explicit placeholders.
+
+\subsection{Objective Outcomes}
+Across the three conditions, the strongest directional effect concerned configuration effort. Both \texttt{A11yPilot} conditions appeared to reduce the effort required to reach a usable page state relative to baseline browser controls, and the mixed-initiative condition appears to have produced the lowest effort overall. In the final paper, this claim should be substantiated with condition-wise descriptive statistics for time-to-usable-page, number of operations, and total task time, followed by repeated-measures tests:
+\begin{quote}
+\placeholder{Insert medians/means, dispersion, Friedman statistics, pairwise contrasts, and effect sizes for time-to-usable-page, configuration operations, and task completion time.}
+\end{quote}
+
+The system logs also make it possible to report workflow-specific outcomes unavailable in a conventional baseline condition, such as preview acceptance rate, preview rejection rate, and the number of manual tweaks after AI assistance. These measures are especially important for testing whether the assistant actually reduces effort or merely shifts effort into verification and correction:
+\begin{quote}
+\placeholder{Insert descriptive statistics for assistant prompts, proposal counts, preview accepts/rejects, and manual-tweak-after-AI rates.}
+\end{quote}
+
+\begin{table}[t]
+  \caption{Template for reporting primary quantitative outcomes. Replace placeholders with final statistics.}
+  \label{tab:results}
+  \begin{tabularx}{\columnwidth}{@{}lXXX@{}}
+    \toprule
+    \textbf{Metric} & \textbf{Baseline} & \textbf{Manual/Profile} & \textbf{Mixed-Initiative} \\
+    \midrule
+    Time to usable page & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Task completion time & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Configuration operations & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Final page usability rating & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Effort rating & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Trust rating & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    Control rating & \placeholder{value} & \placeholder{value} & \placeholder{value} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Final Page Usability and Task Performance}
+The second major outcome concerned whether participants arrived at better end states, not just faster ones. Preliminary evidence suggests that participants reached more usable page presentations under \texttt{A11yPilot} than under baseline browsing alone. This claim should be reported using both post-condition usability ratings and task-performance outcomes such as comprehension accuracy or successful information retrieval:
+\begin{quote}
+\placeholder{Insert condition-wise final-page usability ratings, task-accuracy results, and statistical comparisons.}
+\end{quote}
+
+This distinction matters for the interpretation of effort reduction. A faster path is not necessarily an improvement if it leads to a worse final page. Conversely, an interface that yields a much better final page but takes substantially longer may not be appropriate for routine browsing. Reporting both process and outcome measures is therefore central to evaluating the value of mixed-initiative web personalization.
+
+\subsection{Manual/Profile Versus Mixed-Initiative Use}
+The within-subject comparison between the two \texttt{A11yPilot} conditions addresses a more specific design question: does the assistant add value beyond profiles and deterministic controls? Based on the preliminary study summary, our expectation is that the mixed-initiative condition will show lower configuration burden while preserving or improving final-page usability. The most compelling evidence for this claim would be a combination of fewer direct-control operations, lower time-to-usable-page, and equal or better subjective ratings for control and trust:
+\begin{quote}
+\placeholder{Insert manual/profile versus mixed-initiative comparisons, including direct-control counts, prompt usage, perceived control, and trust.}
+\end{quote}
+
+If the final analysis shows that the assistant meaningfully reduces operations without lowering perceived control, it would support the core interaction thesis of the system: AI should narrow the distance between user intent and usable adaptation, but only when it remains subordinate to explicit user review.
+
+\subsection{Profile-Group Patterns}
+The three profile-aligned groups make it possible to inspect how the same interface supports different accessibility priorities. Because each group contained only five participants, we recommend treating these analyses as exploratory. Even so, they are valuable for interpreting where the tool's mixed-initiative design appears most useful. For example, dyslexia-aligned participants may rely more heavily on typography stabilization, reading-guide features, and line-length control, while ADHD- and cognitive-overload-aligned participants may rely more on focus, progressive disclosure, distraction suppression, and summary overlays. The final paper should report these trends descriptively:
+\begin{quote}
+\placeholder{Insert group-specific patterns in feature use, condition preference, and task outcomes.}
+\end{quote}
+
+\subsection{Subjective Questionnaires}
+The post-condition and post-study questionnaires were designed to capture perceived effort, control, trust, transparency, recovery confidence, frustration, and willingness to reuse the condition in real browsing. Preliminary interpretation of the study summary suggests that the two \texttt{A11yPilot} conditions should outperform baseline on perceived fit and final-page usability, with the mixed-initiative condition potentially improving speed without undermining trust due to preview-before-apply. The paper should report these outcomes both numerically and narratively:
+\begin{quote}
+\placeholder{Insert questionnaire means or medians, significance tests, internal consistency reporting if used, and preferred condition ranking.}
+\end{quote}
+
+\subsection{Qualitative Feedback}
+The full manuscript should also report brief qualitative findings from open-ended responses and the post-study interview. We recommend organizing these findings around themes that map directly to the design goals, such as: (1) profiles as fast starting points, (2) preview as a trust-preserving mechanism, (3) manual control as a fallback and refinement channel, and (4) points where the assistant was helpful, unclear, or unnecessary. Because final quotes and coding are not yet available, this subsection should be completed with concrete evidence during revision:
+\begin{quote}
+\placeholder{Insert coded themes, representative participant quotes, and any observed negative cases or breakdowns.}
+\end{quote}
+
+\subsection{Interpretation}
+Even at the preliminary stage, the study supports the paper's central framing of easier browsing as a mixed-initiative control problem. The directional finding that \texttt{A11yPilot} can reduce configuration effort while improving usable page states suggests that a browser-native workflow combining profiles, manual refinement, and tightly bounded AI assistance is a promising alternative to both static browser settings and opaque overlay-style automation. The within-subject design is especially important here because it tests not just whether the system is liked in isolation, but whether its different interaction modes change the cost of reaching easier-to-use page states.
+
+\subsection{Threats to Validity}
+Several threats to validity should be acknowledged clearly. First, the sample size is small and drawn from a student population, which limits generalizability. Second, the three profile groups are self-identified need alignments rather than clinically verified diagnoses, so the study should not be interpreted as evidence for clinical efficacy. Third, tasks necessarily simplify real-world browsing, where needs emerge over longer timescales and across more varied sites. Fourth, the mixed-initiative condition includes multiple advantages at once: profiles, direct controls, assistant suggestions, preview, and rollback. Some observed benefits may therefore reflect the combined workflow rather than AI assistance alone. Fifth, exact site choice can influence perceived usefulness, especially for features such as summary overlays or distraction suppression. These limitations do not invalidate the study, but they do define its scope as an initial evaluation of interaction design rather than a definitive effectiveness claim.
+
+\section{Discussion}
+The main contribution of \texttt{A11yPilot} is not that it is a study-specific accessibility artifact, but that it reframes easier and more accessible browsing as a shared-control problem. The system is designed to be immediately useful without AI, but also to let AI contribute in a form that stays subordinate to user review. This makes the prototype relevant both as a practical extension architecture and as an experimental platform for studying mixed-initiative web-personalization workflows.
+
+The initial evaluation reinforces that framing. Even before final statistics are inserted, the directional pattern is encouraging: participants appear able to reach usable page states with less setup effort than in a minimal baseline, and the mixed-initiative workflow appears promising precisely because it does not ask users to surrender control. Preview, rollback, and direct-control refinement seem to matter not as auxiliary conveniences, but as the mechanisms that make AI assistance acceptable in a high-variability context like the open web. This is consistent with broader HCI arguments that people trust AI not only when it performs well, but when they can steer, inspect, and recover from it \citep{kim2023cells,kazemitabaar2024steering,kahr2024trust}.
+
+More broadly, the project suggests that ``agentic'' web systems can be valuable even when they are intentionally narrow. By decomposing assistance into profile interpretation, structural grounding, constrained proposal generation, and validation, we can preserve many benefits of natural-language interaction without inheriting the full risk profile of open browser automation. This design stance aligns with recent HCI arguments for inspectable, steerable, and demystified human-AI interaction \citep{kim2023cells,lupetti2024magic,overney2024sensemate}.
+
+The project also contributes a methodological point. Many web-personalization systems are difficult to study because the runtime adaptation and the measurement apparatus are disconnected. In \texttt{A11yPilot}, the same typed state and event model that make rollback reliable also make study logging coherent. This creates an unusual opportunity for future work: researchers can ask not only whether a condition performed better, but how participants traversed the space of profiles, controls, prompts, previews, and reversals in getting there.
+
+\section{Limitations and Future Work}
+The primary limitation of the current study is its scale. The participant sample was small and drawn from a student population, which limits the generalizability of the findings to broader populations and everyday browsing contexts. The present results should therefore be interpreted as initial evidence of feasibility and promise rather than a definitive claim about effectiveness across all users.
+
+Future work should evaluate \texttt{A11yPilot} with larger and more diverse participant pools, broader browsing tasks, and longer-term deployments that capture how people combine manual and AI-mediated personalization over time. It would also be valuable to examine reuse through presets and site rules, study how mixed-initiative adaptation fits alongside existing assistive technologies in everyday workflows, and extend the system toward multimodal support such as adaptive video-caption presentation, transcript-aware media simplification, or lightweight image adjustments for readability and focus.
+
+\section{Conclusion}
+We presented \texttt{A11yPilot}, a mixed-initiative browser extension for making arbitrary websites easier to use through typed, reversible, and previewable web personalization. The system combines profile-based baselines, deterministic direct controls, and a bounded multi-agent proposal pipeline under typed contracts, layered safety checks, preview-before-apply, and reversible patch state. By positioning the tool between rigid reader modes and unconstrained AI agents, we aim to show how easier and more accessible browsing can be supported through interactive, inspectable collaboration between people and AI. We hope this paper contributes a concrete technical design pattern for future systems that treat web personalization as a user-steerable process rather than a one-shot automation step.
+
+\appendix
+
+\section{Study Materials}
+This appendix provides concrete questionnaire and interview materials for the within-subject evaluation. The items are written so they can be used directly in the study or lightly adapted in the final submission.
+
+\subsection{Pre-Study Intake Questionnaire}
+\begin{enumerate}[leftmargin=1.5em]
+  \item What kinds of websites do you browse most often for school, work, or everyday life?
+  \item How often do you adjust browser or website settings to make pages easier to read or use?
+  \item Which of the following best matches the primary browsing difficulty you wanted support for in this study: dyslexia-aligned reading difficulty, ADHD-aligned attention regulation, cognitive-overload or information-density difficulty, or another explanation \placeholder{insert final response format}.
+  \item What strategies do you currently use to make difficult webpages more usable?
+  \item How familiar are you with browser extensions, reader modes, zoom controls, or website customization tools?
+\end{enumerate}
+
+\subsection{Post-Condition Questionnaire}
+Participants answered the following items after each condition on a 7-point Likert scale from 1 (\emph{strongly disagree}) to 7 (\emph{strongly agree}).
+\begin{enumerate}[leftmargin=1.5em]
+  \item I was able to get the page into a usable state quickly.
+  \item I felt in control of the changes made to the page.
+  \item I understood why the page changed when it did.
+  \item The final page presentation was comfortable for me to use.
+  \item This condition required a lot of effort. \emph{(reverse-scored)}
+  \item I trusted this condition to help me without making the page harder to use.
+  \item I felt confident I could recover if something went wrong.
+  \item This condition fit the kind of support I would want during everyday browsing.
+  \item I found this condition frustrating to use. \emph{(reverse-scored)}
+  \item I would choose to use this condition again.
+\end{enumerate}
+
+We also recommend capturing two short open-response prompts after each condition:
+\begin{enumerate}[leftmargin=1.5em]
+  \item What helped you most in this condition?
+  \item What made this condition harder than you wanted?
+\end{enumerate}
+
+\subsection{Task-Level Ratings}
+After each page-level task, participants can also answer three short items to capture local variation across websites:
+\begin{enumerate}[leftmargin=1.5em]
+  \item The page felt usable for this task.
+  \item I could find the information or controls I needed.
+  \item The amount of adjustment required for this page felt acceptable.
+\end{enumerate}
+
+\subsection{Post-Study Comparative Questionnaire}
+After completing all three conditions, participants completed a comparative questionnaire:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Rank the three conditions from most preferred to least preferred.
+  \item Which condition helped you reach a usable page state fastest?
+  \item Which condition gave you the best final page presentation?
+  \item Which condition gave you the most control?
+  \item Which condition did you trust the most?
+  \item Which condition would you most likely use in everyday browsing?
+  \item In which condition did you have to work hardest to make the page usable?
+  \item If you used the assistant, when did it feel genuinely helpful?
+  \item If you avoided the assistant, why?
+\end{enumerate}
+
+\subsection{Semi-Structured Interview Guide}
+The moderator can use the following prompts for a 5--10 minute closing interview:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Walk me through how you decided what to change first on each page.
+  \item Did starting from a profile help, or did you mostly rely on later adjustments?
+  \item In the assistant-supported condition, what made you decide to accept, reject, or refine a suggestion?
+  \item Were there moments when you preferred direct control over AI help? Why?
+  \item Did preview-before-apply change how much you trusted the assistant?
+  \item Were there any page changes you found surprising, confusing, or risky?
+  \item If you could use one version of this tool in daily browsing, what would you want it to do differently?
+\end{enumerate}
+
+\subsection{Logging Checklist for the Final Analysis}
+To support reproducible reporting, the final manuscript should populate the following items from the logs and study notes:
+\begin{enumerate}[leftmargin=1.5em]
+  \item Exact participant counts and demographics.
+  \item Condition order and counterbalancing scheme.
+  \item Website set and task mapping.
+  \item Time-to-usable-page and task-completion measures.
+  \item Counts for prompts, previews, accepts, rejects, undo, redo, reset, and manual tweaks after AI.
+  \item Final page usability ratings and post-condition questionnaire scores.
+  \item Representative quotes for both successful use and breakdown cases.
+\end{enumerate}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

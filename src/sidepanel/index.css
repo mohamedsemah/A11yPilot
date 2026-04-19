@@ -1,0 +1,121 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --panel-bg: 15 23 42;
+  --panel-card: 17 27 49;
+  --panel-border: 35 48 77;
+  --panel-text: 226 232 240;
+  --panel-muted: 148 163 184;
+  --panel-accent: 96 165 250;
+  --panel-good: 52 211 153;
+  --panel-warn: 245 158 11;
+  --panel-danger: 248 113 113;
+  --panel-shadow-soft: 0 8px 30px rgba(2, 6, 23, 0.32);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --panel-bg: 248 250 252;
+  --panel-card: 255 255 255;
+  --panel-border: 148 163 184;
+  --panel-text: 15 23 42;
+  --panel-muted: 71 85 105;
+  --panel-accent: 29 78 216;
+  --panel-good: 5 150 105;
+  --panel-warn: 217 119 6;
+  --panel-danger: 185 28 28;
+  --panel-shadow-soft: 0 6px 18px rgba(15, 23, 42, 0.1);
+}
+
+html {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: "Aptos", "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: rgb(var(--panel-text));
+  background:
+    radial-gradient(circle at top right, rgba(56, 189, 248, 0.14), transparent 30%),
+    radial-gradient(circle at 18% 18%, rgba(34, 197, 94, 0.1), transparent 24%),
+    linear-gradient(180deg, #08111d 0%, #0c1727 42%, #101826 100%);
+}
+
+:root[data-theme="light"] body {
+  background:
+    radial-gradient(circle at top right, rgba(59, 130, 246, 0.06), transparent 34%),
+    radial-gradient(circle at 18% 18%, rgba(16, 185, 129, 0.05), transparent 28%),
+    linear-gradient(180deg, #ffffff 0%, #f8fafc 42%, #f1f5f9 100%);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent 80%);
+}
+
+:root[data-theme="light"] body::before {
+  background-image:
+    linear-gradient(rgba(100, 116, 139, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(100, 116, 139, 0.05) 1px, transparent 1px);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.aw-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(71, 85, 105, 0.9) transparent;
+}
+
+button,
+input,
+textarea,
+select {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(96, 165, 250, 0.9);
+  outline-offset: 2px;
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(8, 15, 28, 0.2);
+}
+
+:root[data-theme="light"] button:hover:not(:disabled) {
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12);
+}
+
+textarea::placeholder,
+input::placeholder {
+  color: rgba(148, 163, 184, 0.85);
+}
+
+:root[data-theme="light"] textarea::placeholder,
+:root[data-theme="light"] input::placeholder {
+  color: rgba(71, 85, 105, 0.8);
+}
